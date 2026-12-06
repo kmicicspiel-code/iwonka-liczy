@@ -204,6 +204,10 @@ input[type=date]{width:100%;font:inherit;font-size:16px;color:var(--fg);backgrou
 .ings .empty{padding:14px 12px;font-size:14px;color:var(--muted)}
 .ings .ringadd{width:100%;padding:12px;color:var(--accent);font-weight:600;text-align:left;border-top:1px solid var(--line)}
 .ings li:first-child .ringadd{border-top:0}
+.offbtn{width:100%;display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:12px;background:var(--accent-soft);color:var(--accent);font-weight:600;text-align:left}
+.offbtn svg{width:20px;height:20px;flex:none}
+.offbtn span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tag.world{background:var(--bg);color:var(--muted);border:1px solid var(--line)}
 .newprod{color:var(--accent);font-weight:600;padding:12px 4px;text-align:left}
 
 /* etykieta wartości odżywczej */
@@ -429,10 +433,13 @@ function showSearch(meal){
     <div class="scanbox"><button class="scanbtn" data-act="scan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 8v8M10 8v8M13 8v8M17 8v8"/></svg>Zeskanuj kod kreskowy</button></div>
     <p class="scanmsg" id="scanmsg" hidden></p>
     <input type="search" id="q" placeholder="Szukaj: nazwa produktu albo numer kodu" autocomplete="off">
+    <div id="offbox"></div>
     <ul class="results" id="results"></ul>
     <div class="addrow"><button class="newprod" data-act="newprod">+ Nowy produkt</button>${meal?`<button class="newprod" data-act="newrecipe">+ Nowy przepis</button>`:""}</div></div>`,"q");
   fillResults("");
 }
+function offButton(q){const t=q.trim();return t.length>=3&&!/^\d+$/.test(t)?`<button class="offbtn" data-act="offsearch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.8 3.8 5.8 3.8 9s-1.3 6.2-3.8 9c-2.5-2.8-3.8-5.8-3.8-9S9.5 5.8 12 3z"/></svg><span>Szukaj „${esc(t)}” w bazie światowej</span></button>`:""}
+function updOffbox(q){const box=document.getElementById("offbox");if(!box)return;if(ctx.offq&&ctx.offq===q.trim())return;ctx.offq=null;box.innerHTML=offButton(q)}
 function fillResults(q){
   const all=products().filter(p=>!(rd&&p.id===rd.id)),nq=norm(q.trim());
   const row=p=>`<li><button class="res" data-act="pick" data-pid="${p.id}"><div class="rn">${esc(p.n)}${p.rec?'<span class="tag">Przepis</span>':p.own?'<span class="tag">Twój</span>':""}
@@ -654,6 +661,10 @@ document.addEventListener("click",ev=>{
   else if(a==="newprod")showNewProduct(ctx.meal);
   else if(a==="pick"){const p=products().find(x=>x.id===b.dataset.pid);if(p)showAmount(p,ctx.meal)}
   else if(a==="newrecipe")newRecipe();
+  else if(a==="offsearch"){const q=document.getElementById("q").value.trim();if(q.length>=3)offSearch(q)}
+  else if(a==="offpick"){const x=(ctx.offres||[])[+b.dataset.i];if(!x)return;const meal=ctx.meal;
+    const mine=x.code&&state.custom.find(c=>c.ean===x.code);if(mine){showAmount(mine,meal);return}
+    showNewProduct(meal,x.code||null,x.name,"Z bazy światowej Open Food Facts. Możesz zmienić nazwę na swoją i sprawdzić liczby z etykietą.",null,x)}
   else if(a==="pedit"){const p=state.custom.find(x=>x.id===b.dataset.pid);if(p)showNewProduct(ctx.meal,null,null,null,p)}
   else if(a==="pdel"){if(!pdelArm){pdelArm=true;b.textContent="Na pewno? Kliknij jeszcze raz (wpisy w posiłkach zostaną)";return}
     const id=ctx.edit.id;state.custom=state.custom.filter(x=>x.id!==id);state.recent=state.recent.filter(x=>x!==id);save();closeSheet();render()}
@@ -795,6 +806,44 @@ async function onPhoto(file){
 
 /* ---- baza Open Food Facts ---- */
 const n1=v=>{const x=parseFloat(v);return isFinite(x)?Math.round(x*10)/10:null};
+function parseOFF(p){
+  const nu=p.nutriments||{};
+  let name=(p.product_name_pl||p.product_name||p.generic_name_pl||"").trim();
+  const brand=(p.brands||"").split(",")[0].trim();
+  if(brand&&name&&!norm(name).includes(norm(brand)))name+=` (${brand})`;
+  let k=n1(nu["energy-kcal_100g"]);if(k==null&&nu["energy-kj_100g"]!=null)k=Math.round(nu["energy-kj_100g"]/4.184);
+  if(k==null&&nu["energy_100g"]!=null)k=Math.round(nu["energy_100g"]/4.184);
+  const b=n1(nu.proteins_100g),w=n1(nu.carbohydrates_100g),t=n1(nu.fat_100g);
+  const fs=n1(nu["saturated-fat_100g"]),fm=n1(nu["monounsaturated-fat_100g"]),fp=n1(nu["polyunsaturated-fat_100g"]),ft=n1(nu["trans-fat_100g"]);
+  const u=/\d\s*(ml|cl|l)\b/i.test(p.quantity||"")?"ml":"g";
+  return{found:true,code:p.code||"",name,k,b,w,t,fs,fm,fp,ft,u,complete:k!=null&&b!=null&&w!=null&&t!=null}
+}
+async function getJSON(url,ms){
+  const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),ms||12000);
+  try{const r=await fetch(url,{signal:ctl.signal});if(!r.ok)throw new Error("http "+r.status);return await r.json()}finally{clearTimeout(to)}
+}
+async function offSearch(q){
+  const box=document.getElementById("offbox");if(!box)return;
+  ctx.offq=q;ctx.offres=[];
+  box.innerHTML=`<div class="lookup" style="padding:14px 0"><div class="spin"></div><span>Szukam „${esc(q)}” w bazie światowej…</span></div>`;
+  const base=`https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=30&sort_by=unique_scans_n&lc=pl&fields=code,product_name,product_name_pl,generic_name_pl,brands,quantity,nutriments`;
+  try{
+    let j=await getJSON(base+"&tagtype_0=countries&tag_contains_0=contains&tag_0=poland"),pl=true;
+    let items=(j.products||[]).map(parseOFF).filter(x=>x.name&&x.k!=null);
+    if(!items.length){j=await getJSON(base);items=(j.products||[]).map(parseOFF).filter(x=>x.name&&x.k!=null);pl=false}
+    if(ctx.mode!=="search"||ctx.offq!==q)return;
+    ctx.offres=items;
+    if(!items.length){box.innerHTML=`<p class="scanmsg">W bazie światowej nie ma nic dla „${esc(q)}”. Spróbuj krócej: jedno słowo albo sama marka.</p>`;return}
+    box.innerHTML=`<ul class="results"><h3>Baza światowa${pl?" · sklepy w Polsce":""} (${items.length})</h3>${items.map((x,i)=>{
+      const mine=x.code&&state.custom.find(c=>c.ean===x.code);
+      return`<li><button class="res" data-act="offpick" data-i="${i}"><div class="rn">${esc(x.name)}${mine?'<span class="tag">Twój</span>':'<span class="tag world">Świat</span>'}
+      <div class="rs num">${x.b!=null?`B ${r1(x.b)} · W ${r1(x.w)} · T ${r1(x.t)}${x.fs!=null?` (nas. ${r1(x.fs)})`:""}`:"niepełne dane"} na 100 ${x.u}</div></div><div class="rk num">${r0(x.k)} kcal<br><small>/100 ${x.u}</small></div></button></li>`}).join("")}</ul>
+      <p class="hint" style="margin:4px 0 0">Dane wpisują ludzie z całego świata. Po wybraniu sprawdź liczby z etykietą, a produkt zapisze się u ciebie.</p>`;
+  }catch(e){
+    if(ctx.mode!=="search"||ctx.offq!==q)return;
+    ctx.offq=null;box.innerHTML=`<p class="scanmsg err">Baza światowa nie odpowiada albo nie ma internetu. Spróbuj za chwilę.</p>`+offButton(q);
+  }
+}
 async function fetchOFF(code){
   const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),9000);
   try{
@@ -802,16 +851,7 @@ async function fetchOFF(code){
     if(r.status===404)return{found:false};
     if(!r.ok)throw new Error("http");
     const j=await r.json();if(j.status!==1||!j.product)return{found:false};
-    const p=j.product,nu=p.nutriments||{};
-    let name=(p.product_name_pl||p.product_name||p.generic_name_pl||"").trim();
-    const brand=(p.brands||"").split(",")[0].trim();
-    if(brand&&name&&!norm(name).includes(norm(brand)))name+=` (${brand})`;
-    let k=n1(nu["energy-kcal_100g"]);if(k==null&&nu["energy-kj_100g"]!=null)k=Math.round(nu["energy-kj_100g"]/4.184);
-    if(k==null&&nu["energy_100g"]!=null)k=Math.round(nu["energy_100g"]/4.184);
-    const b=n1(nu.proteins_100g),w=n1(nu.carbohydrates_100g),t=n1(nu.fat_100g);
-    const fs=n1(nu["saturated-fat_100g"]),fm=n1(nu["monounsaturated-fat_100g"]),fp=n1(nu["polyunsaturated-fat_100g"]),ft=n1(nu["trans-fat_100g"]);
-    const u=/\d\s*(ml|cl|l)\b/i.test(p.quantity||"")?"ml":"g";
-    return{found:true,name,k,b,w,t,fs,fm,fp,ft,u,complete:k!=null&&b!=null&&w!=null&&t!=null}
+    return parseOFF(j.product);
   }finally{clearTimeout(to)}
 }
 async function handleCode(code){
@@ -845,12 +885,12 @@ document.addEventListener("input",ev=>{
   if(ctx.mode==="profile"&&["p-dob","p-weight","p-height","p-hours","p-act","p-name","p-other"].includes(ev.target.id)){
     if(ev.target.id==="p-hours"){const h=num(ev.target.value);if(h>=0)document.getElementById("p-act").value=suggestAct(h)}
     updEER()}
-  if(ev.target.id==="q")fillResults(ev.target.value);
+  if(ev.target.id==="q"){fillResults(ev.target.value);updOffbox(ev.target.value)}
   if(ev.target.id==="grams")updLabel();
 });
 document.addEventListener("keydown",ev=>{
   if(ev.key==="Escape"){if(scanning)stopScan();else if(!sheet.hidden&&state.profiles.length)back()}
-  if(ev.key==="Enter"&&ev.target.id==="q"){const dq=ev.target.value.trim().replace(/\s/g,"");if(/^\d{8,14}$/.test(dq))handleCode(dq)}
+  if(ev.key==="Enter"&&ev.target.id==="q"){const dq=ev.target.value.trim().replace(/\s/g,"");if(/^\d{8,14}$/.test(dq))handleCode(dq);else if(dq.length>=3)offSearch(ev.target.value.trim())}
   if(ev.key==="Enter"&&ev.target.id==="grams")document.getElementById("save").click();
 });
 render();
